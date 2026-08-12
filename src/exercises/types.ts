@@ -1,5 +1,5 @@
 /**
- * Core type definitions for AI Squat Coach pose estimation and exercise detection.
+ * Core type definitions for AI Posture Coach reusable exercise framework.
  */
 
 export interface Landmark {
@@ -9,57 +9,113 @@ export interface Landmark {
   visibility?: number;
 }
 
-export type MovementPhase = 'standing' | 'descending' | 'bottom' | 'ascending';
+export type ExerciseId = 'squat' | 'pushup' | 'bicepCurl' | 'lunge' | 'shoulderPress';
 
-export type SquatIssue =
-  | 'INSUFFICIENT_DEPTH'
-  | 'EXCESSIVE_TORSO_LEAN'
-  | 'POOR_KNEE_ALIGNMENT'
-  | 'GOOD_FORM';
+export type MovementPhase =
+  // Squat & Lunge
+  | 'standing'
+  | 'descending'
+  | 'bottom'
+  | 'ascending'
+  // Push-up
+  | 'top'
+  // Bicep Curl
+  | 'arm extended'
+  | 'curling'
+  | 'lowering'
+  // Shoulder Press
+  | 'starting position'
+  | 'pressing'
+  | 'overhead';
 
 export interface FormIssueDetail {
-  id: SquatIssue;
+  id: string;
   title: string;
   message: string;
   severity: 'warning' | 'critical' | 'success';
 }
 
+export interface PrimaryMetric {
+  id: string;
+  label: string;
+  value: number | string;
+  target?: string;
+  unit?: string;
+}
+
+export interface ExerciseRepData {
+  repNumber: number;
+  timestamp: number;
+  phase: string;
+  totalScore: number;
+  issues: string[];
+  feedback: string[];
+  metricsSummary: Record<string, number | string>;
+}
+
+export interface ExerciseMetadata {
+  id: ExerciseId;
+  name: string;
+  category: 'Lower Body' | 'Upper Body' | 'Core';
+  description: string;
+  instructions: string[];
+  requiredJoints: string[];
+  iconName: string;
+}
+
 export interface JointAngles {
   leftKneeAngle: number;
   rightKneeAngle: number;
-  primaryKneeAngle: number; // Active or average knee angle used for state machine
-  torsoLeanAngle: number;   // Angle between hip-shoulder line and vertical axis (deg)
-  kneeValgusScore: number;  // 0-100 alignment score (100 = perfect alignment, <70 = caving)
-  hipHeightRelative: number; // Hip Y relative to Knee Y (negative = hip above knee, positive = hip below knee)
+  primaryKneeAngle: number;
+  torsoLeanAngle: number;
+  kneeValgusScore: number;
+  hipHeightRelative: number;
+  // Dynamic joint angles for other exercises
+  leftElbowAngle?: number;
+  rightElbowAngle?: number;
+  primaryElbowAngle?: number;
+  bodyAlignmentAngle?: number;
+  armSymmetry?: number;
 }
 
 export interface FormScoreBreakdown {
-  depthScore: number;        // 0 - 100
-  torsoScore: number;        // 0 - 100
-  kneeAlignmentScore: number;// 0 - 100
-  totalScore: number;        // Weighted 0 - 100
+  depthScore: number;
+  torsoScore: number;
+  kneeAlignmentScore?: number;
+  stabilityScore?: number;
+  symmetryScore?: number;
+  romScore?: number;
+  totalScore: number;
 }
 
-export interface SquatRepData {
-  repNumber: number;
-  timestamp: number;
-  phase: MovementPhase;
+// Backwards-compatible squat rep alias
+export interface SquatRepData extends ExerciseRepData {
   minKneeAngle: number;
   maxTorsoLean: number;
   worstKneeValgus: number;
   scoreBreakdown: FormScoreBreakdown;
-  issues: SquatIssue[];
-  feedback: string[];
 }
 
-export interface SquatAnalysisResult {
+export interface ExerciseAnalysisResult {
+  exerciseId: ExerciseId;
+  exerciseName: string;
   phase: MovementPhase;
-  angles: JointAngles;
   repCount: number;
-  liveFormScore: number;
+  liveFormScore: number | null;
   activeIssues: FormIssueDetail[];
   primaryFeedback: string;
   bodyVisible: boolean;
   visibilityError?: string;
-  lastCompletedRep?: SquatRepData;
+  primaryMetrics: PrimaryMetric[];
+  lastCompletedRep?: ExerciseRepData;
+  angles: JointAngles;
+}
+
+export interface IExerciseAnalyzer {
+  id: ExerciseId;
+  metadata: ExerciseMetadata;
+  reset(): void;
+  analyzeFrame(landmarks: Landmark[] | null): ExerciseAnalysisResult;
+  getRepHistory(): ExerciseRepData[];
+  updateThresholds?(thresholds: Record<string, unknown>): void;
 }

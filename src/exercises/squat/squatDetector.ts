@@ -1,36 +1,53 @@
-import { DEFAULT_SQUAT_THRESHOLDS, SquatThresholds } from '../config/thresholds';
-import { calculateAngle2D, calculateAngleWithVertical, calculateKneeValgusScore, smoothValue } from '../pose/angleUtils';
-import { checkSquatBodyVisibility, getMidpoint, POSE_LANDMARKS } from '../pose/landmarkUtils';
+import { DEFAULT_SQUAT_THRESHOLDS, SquatThresholds } from '../../config/thresholds';
+import { calculateAngle2D, calculateAngleWithVertical, calculateKneeValgusScore, smoothValue } from '../../pose/angleUtils';
+import { checkSquatBodyVisibility, getMidpoint, POSE_LANDMARKS } from '../../pose/landmarkUtils';
 import { evaluateSquatForm } from './squatRules';
 import {
-  FormIssueDetail,
+  ExerciseAnalysisResult,
+  ExerciseMetadata,
+  ExerciseRepData,
+  IExerciseAnalyzer,
   JointAngles,
   Landmark,
   MovementPhase,
-  SquatAnalysisResult,
+  PrimaryMetric,
   SquatRepData,
-} from './types';
+} from '../types';
 
-export class SquatAnalyzer {
+export const SQUAT_METADATA: ExerciseMetadata = {
+  id: 'squat',
+  name: 'Squat',
+  category: 'Lower Body',
+  description: 'Real-time squat depth, torso alignment, and knee stability tracking.',
+  instructions: [
+    'Stand facing or angled toward the camera with your full body visible.',
+    'Keep feet shoulder-width apart.',
+    'Lower your hips until thighs are parallel to the floor.',
+    'Ascend smoothly back to full standing position.',
+  ],
+  requiredJoints: ['Shoulders', 'Hips', 'Knees', 'Ankles'],
+  iconName: 'Activity',
+};
+
+export class SquatAnalyzer implements IExerciseAnalyzer {
+  public id = 'squat' as const;
+  public metadata = SQUAT_METADATA;
+
   private thresholds: SquatThresholds = DEFAULT_SQUAT_THRESHOLDS;
 
-  // State Machine Variables
   private phase: MovementPhase = 'standing';
   private repCount: number = 0;
   private repHistory: SquatRepData[] = [];
 
-  // Trackers for current repetition cycle
   private currentRepMinKneeAngle: number = 180;
   private currentRepMaxTorsoLean: number = 0;
   private currentRepWorstKneeValgus: number = 100;
 
-  // Smoothed angle states for jitter prevention
   private prevLeftKneeAngle: number | null = null;
   private prevRightKneeAngle: number | null = null;
   private prevTorsoLean: number | null = null;
   private prevValgusScore: number | null = null;
 
-  // Overall workout score tracking
   private overallFormScore: number = 100;
 
   constructor(customThresholds?: Partial<SquatThresholds>) {
@@ -57,18 +74,26 @@ export class SquatAnalyzer {
     this.overallFormScore = 100;
   }
 
-  public analyzeFrame(landmarks: Landmark[] | null): SquatAnalysisResult {
-    // 1. Check Body Visibility
+  public analyzeFrame(landmarks: Landmark[] | null): ExerciseAnalysisResult {
+    const savedScore = this.repCount > 0 ? this.overallFormScore : null;
+    const lastRep = this.repHistory.length > 0 ? this.repHistory[this.repHistory.length - 1] : undefined;
+
     if (!landmarks) {
       return {
+        exerciseId: 'squat',
+        exerciseName: 'Squat',
         phase: this.phase,
-        angles: this.getEmptyAngles(),
         repCount: this.repCount,
-        liveFormScore: this.overallFormScore,
+        liveFormScore: savedScore,
         activeIssues: [],
-        primaryFeedback: 'Waiting for pose detection...',
+        primaryFeedback: this.repCount > 0
+          ? `Session saved (${this.repCount} reps). Step into frame to continue.`
+          : 'Waiting for pose detection...',
         bodyVisible: false,
-        visibilityError: 'No pose detected. Please step into frame.',
+        visibilityError: 'No pose detected. Step into camera view.',
+        primaryMetrics: this.getPrimaryMetrics(this.getEmptyAngles()),
+        lastCompletedRep: lastRep,
+        angles: this.getEmptyAngles(),
       };
     }
 
@@ -79,18 +104,21 @@ export class SquatAnalyzer {
 
     if (!visibilityCheck.isFullyVisible) {
       return {
+        exerciseId: 'squat',
+        exerciseName: 'Squat',
         phase: this.phase,
-        angles: this.getEmptyAngles(),
         repCount: this.repCount,
-        liveFormScore: this.overallFormScore,
+        liveFormScore: savedScore,
         activeIssues: [],
         primaryFeedback: visibilityCheck.errorMessage || 'Please move back so full body is visible.',
         bodyVisible: false,
         visibilityError: visibilityCheck.errorMessage,
+        primaryMetrics: this.getPrimaryMetrics(this.getEmptyAngles()),
+        lastCompletedRep: lastRep,
+        angles: this.getEmptyAngles(),
       };
     }
 
-    // 2. Extract Key Landmarks
     const leftHip = landmarks[POSE_LANDMARKS.LEFT_HIP];
     const rightHip = landmarks[POSE_LANDMARKS.RIGHT_HIP];
     const leftKnee = landmarks[POSE_LANDMARKS.LEFT_KNEE];
@@ -100,11 +128,9 @@ export class SquatAnalyzer {
     const leftShoulder = landmarks[POSE_LANDMARKS.LEFT_SHOULDER];
     const rightShoulder = landmarks[POSE_LANDMARKS.RIGHT_SHOULDER];
 
-    // Midpoints for centered torso analysis
     const midHip = getMidpoint(leftHip, rightHip);
     const midShoulder = getMidpoint(leftShoulder, rightShoulder);
 
-    // 3. Compute Joint Angles
     const rawLeftKneeAngle = calculateAngle2D(leftHip, leftKnee, leftAnkle);
     const rawRightKneeAngle = calculateAngle2D(rightHip, rightKnee, rightAnkle);
     const rawTorsoLean = calculateAngleWithVertical(midHip, midShoulder);
@@ -117,7 +143,6 @@ export class SquatAnalyzer {
       rightAnkle
     );
 
-    // Smooth angles
     const alpha = this.thresholds.smoothingFactor;
     const leftKneeAngle = smoothValue(rawLeftKneeAngle, this.prevLeftKneeAngle, alpha);
     const rightKneeAngle = smoothValue(rawRightKneeAngle, this.prevRightKneeAngle, alpha);
@@ -129,7 +154,6 @@ export class SquatAnalyzer {
     this.prevTorsoLean = torsoLeanAngle;
     this.prevValgusScore = kneeValgusScore;
 
-    // Use minimum of left or right knee angle as primary knee angle for squat depth
     const primaryKneeAngle = Math.min(leftKneeAngle, rightKneeAngle);
     const hipHeightRelative = midHip.y - ((leftKnee.y + rightKnee.y) / 2);
 
@@ -142,20 +166,18 @@ export class SquatAnalyzer {
       hipHeightRelative,
     };
 
-    // 4. Update Rep Cycle Extremes
     if (this.phase !== 'standing') {
       this.currentRepMinKneeAngle = Math.min(this.currentRepMinKneeAngle, primaryKneeAngle);
       this.currentRepMaxTorsoLean = Math.max(this.currentRepMaxTorsoLean, torsoLeanAngle);
       this.currentRepWorstKneeValgus = Math.min(this.currentRepWorstKneeValgus, kneeValgusScore);
     }
 
-    // 5. Squat State Machine Logic
     let lastCompletedRep: SquatRepData | undefined = undefined;
 
+    // Squat State Machine: standing -> descending -> bottom -> ascending -> standing
     switch (this.phase) {
       case 'standing':
-        if (primaryKneeAngle < this.thresholds.descendingKneeAngle) {
-          // User initiates squat descent
+        if (primaryKneeAngle < 155) {
           this.phase = 'descending';
           this.currentRepMinKneeAngle = primaryKneeAngle;
           this.currentRepMaxTorsoLean = torsoLeanAngle;
@@ -164,31 +186,26 @@ export class SquatAnalyzer {
         break;
 
       case 'descending':
-        if (
-          primaryKneeAngle <= this.thresholds.bottomKneeAngleTarget + 10 ||
-          primaryKneeAngle < this.currentRepMinKneeAngle - 1 // reaching lowest depth
-        ) {
+        if (primaryKneeAngle <= 120) {
           this.phase = 'bottom';
-        } else if (primaryKneeAngle >= this.thresholds.standingKneeAngle) {
-          // Aborted attempt or didn't go low enough
+        } else if (primaryKneeAngle >= 155) {
           this.phase = 'standing';
         }
         break;
 
       case 'bottom':
-        // Ascending transition: primary knee angle increases consistently above minimum
-        if (primaryKneeAngle > this.currentRepMinKneeAngle + 12) {
+        if (primaryKneeAngle > this.currentRepMinKneeAngle + 8) {
           this.phase = 'ascending';
         }
         break;
 
       case 'ascending':
-        if (primaryKneeAngle >= this.thresholds.standingKneeAngle) {
-          // CYCLE COMPLETE! standing -> descending -> bottom -> ascending -> standing
-          this.phase = 'standing';
+        // Count rep if reached near standing (>=138) or if starting a new descending rep after reaching depth
+        if (primaryKneeAngle >= 138 || primaryKneeAngle < this.currentRepMinKneeAngle + 15) {
+          const nextPhase: MovementPhase = primaryKneeAngle >= 138 ? 'standing' : 'descending';
+          this.phase = nextPhase;
           this.repCount += 1;
 
-          // Evaluate form for this completed repetition
           const formEval = evaluateSquatForm(
             this.currentRepMinKneeAngle,
             this.currentRepMaxTorsoLean,
@@ -199,32 +216,35 @@ export class SquatAnalyzer {
           lastCompletedRep = {
             repNumber: this.repCount,
             timestamp: Date.now(),
-            phase: 'standing',
+            phase: nextPhase,
+            totalScore: formEval.scoreBreakdown.totalScore,
             minKneeAngle: Math.round(this.currentRepMinKneeAngle),
             maxTorsoLean: Math.round(this.currentRepMaxTorsoLean),
             worstKneeValgus: Math.round(this.currentRepWorstKneeValgus),
             scoreBreakdown: formEval.scoreBreakdown,
             issues: formEval.issues,
             feedback: formEval.issueDetails.map((i) => i.message),
+            metricsSummary: {
+              minKneeAngle: Math.round(this.currentRepMinKneeAngle),
+              maxTorsoLean: Math.round(this.currentRepMaxTorsoLean),
+              kneeValgusScore: Math.round(this.currentRepWorstKneeValgus),
+            },
           };
 
           this.repHistory.push(lastCompletedRep);
 
-          // Update running average overall workout form score
-          const totalScores = this.repHistory.map((r) => r.scoreBreakdown.totalScore);
+          const totalScores = this.repHistory.map((r) => r.totalScore);
           this.overallFormScore = Math.round(
             totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
           );
 
-          // Reset extremes for next rep
-          this.currentRepMinKneeAngle = 180;
-          this.currentRepMaxTorsoLean = 0;
-          this.currentRepWorstKneeValgus = 100;
+          this.currentRepMinKneeAngle = nextPhase === 'descending' ? primaryKneeAngle : 180;
+          this.currentRepMaxTorsoLean = nextPhase === 'descending' ? torsoLeanAngle : 0;
+          this.currentRepWorstKneeValgus = nextPhase === 'descending' ? kneeValgusScore : 100;
         }
         break;
     }
 
-    // 6. Compute Real-Time Live Form Score & Feedback for Current Moment
     const liveEvalMinKnee = this.phase === 'standing' ? primaryKneeAngle : Math.min(primaryKneeAngle, this.currentRepMinKneeAngle);
     const liveEvalMaxLean = this.phase === 'standing' ? torsoLeanAngle : Math.max(torsoLeanAngle, this.currentRepMaxTorsoLean);
     const liveEvalWorstValgus = this.phase === 'standing' ? kneeValgusScore : Math.min(kneeValgusScore, this.currentRepWorstKneeValgus);
@@ -236,30 +256,40 @@ export class SquatAnalyzer {
       this.thresholds
     );
 
-    const liveFormScore = this.repCount === 0
-      ? liveEvaluation.scoreBreakdown.totalScore
-      : this.overallFormScore;
+    const liveFormScore: number | null = this.repCount > 0 ? this.overallFormScore : null;
 
-    // Pick top primary feedback message
-    let primaryFeedback = 'Good form.';
-    if (liveEvaluation.issueDetails.length > 0 && liveEvaluation.issues[0] !== 'GOOD_FORM') {
+    let primaryFeedback = 'Good form. Maintain posture.';
+    if (this.repCount === 0 && this.phase === 'standing') {
+      primaryFeedback = 'Ready in standing position. Perform a squat rep to calculate form score.';
+    } else if (liveEvaluation.issueDetails.length > 0 && liveEvaluation.issues[0] !== 'GOOD_FORM') {
       primaryFeedback = liveEvaluation.issueDetails[0].message;
     }
 
     return {
+      exerciseId: 'squat',
+      exerciseName: 'Squat',
       phase: this.phase,
-      angles,
       repCount: this.repCount,
       liveFormScore,
       activeIssues: liveEvaluation.issueDetails,
       primaryFeedback,
       bodyVisible: true,
+      primaryMetrics: this.getPrimaryMetrics(angles),
       lastCompletedRep,
+      angles,
     };
   }
 
-  public getRepHistory(): SquatRepData[] {
+  public getRepHistory(): ExerciseRepData[] {
     return this.repHistory;
+  }
+
+  private getPrimaryMetrics(angles: JointAngles): PrimaryMetric[] {
+    return [
+      { id: 'kneeAngle', label: 'Knee Angle', value: `${angles.primaryKneeAngle}°`, target: '≤ 95°' },
+      { id: 'torsoLean', label: 'Torso Lean', value: `${angles.torsoLeanAngle}°`, target: '≤ 42°' },
+      { id: 'kneeAlign', label: 'Knee Align', value: angles.kneeValgusScore, target: '≥ 70' },
+    ];
   }
 
   private getEmptyAngles(): JointAngles {

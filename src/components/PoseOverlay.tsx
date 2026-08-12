@@ -1,18 +1,17 @@
 import React, { useEffect, useRef } from 'react';
-import { JointAngles, Landmark, MovementPhase, SquatIssue } from '../exercises/types';
+import { JointAngles, Landmark, MovementPhase } from '../exercises/types';
 import { POSE_LANDMARKS } from '../pose/landmarkUtils';
 
 interface PoseOverlayProps {
   landmarks: Landmark[] | null;
   angles: JointAngles;
   phase: MovementPhase;
-  issues: SquatIssue[];
+  issues: string[];
   width: number;
   height: number;
   isMirrored?: boolean;
 }
 
-// Landmark connections for pose skeleton rendering
 const SKELETON_CONNECTIONS = [
   // Torso & Spine
   [POSE_LANDMARKS.LEFT_SHOULDER, POSE_LANDMARKS.RIGHT_SHOULDER],
@@ -62,18 +61,17 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
 
     ctx.save();
 
-    // Handle horizontal mirroring if enabled
     if (isMirrored) {
       ctx.translate(width, 0);
       ctx.scale(-1, 1);
     }
 
     const hasWarning = issues.length > 0 && !issues.includes('GOOD_FORM');
-    const primaryColor = hasWarning ? '#f59e0b' : '#10b981'; // Amber if issue, Green if good
+    const primaryColor = hasWarning ? '#f59e0b' : '#10b981';
     const jointColor = hasWarning ? '#fbbf24' : '#34d399';
-    const accentColor = '#38bdf8'; // Electric cyan
+    const accentColor = '#38bdf8';
 
-    // 1. Draw Skeleton Connection Lines
+    // 1. Draw Skeleton Lines
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -91,15 +89,9 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
       const x2 = p2.x * width;
       const y2 = p2.y * height;
 
-      const isLegConnection =
-        (startIdx === POSE_LANDMARKS.LEFT_HIP && endIdx === POSE_LANDMARKS.LEFT_KNEE) ||
-        (startIdx === POSE_LANDMARKS.RIGHT_HIP && endIdx === POSE_LANDMARKS.RIGHT_KNEE) ||
-        (startIdx === POSE_LANDMARKS.LEFT_KNEE && endIdx === POSE_LANDMARKS.LEFT_ANKLE) ||
-        (startIdx === POSE_LANDMARKS.RIGHT_KNEE && endIdx === POSE_LANDMARKS.RIGHT_ANKLE);
-
-      ctx.strokeStyle = isLegConnection ? primaryColor : 'rgba(255, 255, 255, 0.6)';
-      ctx.shadowColor = isLegConnection ? primaryColor : 'transparent';
-      ctx.shadowBlur = isLegConnection ? 8 : 0;
+      ctx.strokeStyle = primaryColor;
+      ctx.shadowColor = primaryColor;
+      ctx.shadowBlur = 6;
 
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -107,12 +99,16 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
       ctx.stroke();
     }
 
-    ctx.shadowBlur = 0; // Reset shadow
+    ctx.shadowBlur = 0;
 
     // 2. Draw Key Joint Circles
     const keyJointIndices = [
       POSE_LANDMARKS.LEFT_SHOULDER,
       POSE_LANDMARKS.RIGHT_SHOULDER,
+      POSE_LANDMARKS.LEFT_ELBOW,
+      POSE_LANDMARKS.RIGHT_ELBOW,
+      POSE_LANDMARKS.LEFT_WRIST,
+      POSE_LANDMARKS.RIGHT_WRIST,
       POSE_LANDMARKS.LEFT_HIP,
       POSE_LANDMARKS.RIGHT_HIP,
       POSE_LANDMARKS.LEFT_KNEE,
@@ -128,28 +124,18 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
       const x = lm.x * width;
       const y = lm.y * height;
 
-      // Outer ring
       ctx.beginPath();
-      ctx.arc(x, y, 8, 0, 2 * Math.PI);
+      ctx.arc(x, y, 7, 0, 2 * Math.PI);
       ctx.fillStyle = jointColor;
       ctx.fill();
 
-      // Inner core
       ctx.beginPath();
-      ctx.arc(x, y, 4, 0, 2 * Math.PI);
+      ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
     }
 
-    // 3. Draw Angle Badges over Knees and Torso
-    const leftKnee = landmarks[POSE_LANDMARKS.LEFT_KNEE];
-    const rightKnee = landmarks[POSE_LANDMARKS.RIGHT_KNEE];
-    const leftHip = landmarks[POSE_LANDMARKS.LEFT_HIP];
-    const rightHip = landmarks[POSE_LANDMARKS.RIGHT_HIP];
-    const leftShoulder = landmarks[POSE_LANDMARKS.LEFT_SHOULDER];
-    const rightShoulder = landmarks[POSE_LANDMARKS.RIGHT_SHOULDER];
-
-    ctx.restore(); // Un-mirror for readable text badges!
+    ctx.restore(); // Un-mirror for text badges
 
     const drawAngleBadge = (
       lm: Landmark,
@@ -158,7 +144,6 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
       targetColor: string
     ) => {
       if (!lm || (lm.visibility ?? 1) < 0.3) return;
-      // Calculate screen coordinate respecting mirror mode
       const rawX = lm.x * width;
       const screenX = isMirrored ? width - rawX : rawX;
       const screenY = lm.y * height;
@@ -172,8 +157,7 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
       const badgeX = screenX - bgWidth / 2;
       const badgeY = screenY - 20;
 
-      // Badge pill background
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
       ctx.strokeStyle = targetColor;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -181,52 +165,45 @@ export const PoseOverlay: React.FC<PoseOverlayProps> = ({
       ctx.fill();
       ctx.stroke();
 
-      // Badge text
       ctx.fillStyle = '#f8fafc';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, screenX, badgeY + bgHeight / 2);
     };
 
-    // Draw Knee Angle Badge
-    const activeKnee = (leftKnee?.visibility ?? 0) >= (rightKnee?.visibility ?? 0) ? leftKnee : rightKnee;
-    if (activeKnee) {
-      drawAngleBadge(activeKnee, 'Knee', angles.primaryKneeAngle, primaryColor);
+    // Draw Elbow Angle Badge if available
+    if (angles.primaryElbowAngle !== undefined && angles.primaryElbowAngle > 0) {
+      const leftElbow = landmarks[POSE_LANDMARKS.LEFT_ELBOW];
+      const rightElbow = landmarks[POSE_LANDMARKS.RIGHT_ELBOW];
+      const activeElbow = (leftElbow?.visibility ?? 0) >= (rightElbow?.visibility ?? 0) ? leftElbow : rightElbow;
+      if (activeElbow) {
+        drawAngleBadge(activeElbow, 'Elbow', angles.primaryElbowAngle, primaryColor);
+      }
     }
 
-    // Draw Torso Lean Angle Badge near mid-shoulder
-    if (leftShoulder && rightShoulder) {
+    // Draw Knee Angle Badge if primaryKneeAngle > 0
+    if (angles.primaryKneeAngle !== undefined && angles.primaryKneeAngle > 0) {
+      const leftKnee = landmarks[POSE_LANDMARKS.LEFT_KNEE];
+      const rightKnee = landmarks[POSE_LANDMARKS.RIGHT_KNEE];
+      const activeKnee = (leftKnee?.visibility ?? 0) >= (rightKnee?.visibility ?? 0) ? leftKnee : rightKnee;
+      if (activeKnee) {
+        drawAngleBadge(activeKnee, 'Knee', angles.primaryKneeAngle, primaryColor);
+      }
+    }
+
+    // Draw Torso Lean / Body Alignment Badge
+    const leftShoulder = landmarks[POSE_LANDMARKS.LEFT_SHOULDER];
+    const rightShoulder = landmarks[POSE_LANDMARKS.RIGHT_SHOULDER];
+    if (leftShoulder && rightShoulder && (leftShoulder.visibility ?? 1) > 0.3) {
       const midShoulder = {
         x: (leftShoulder.x + rightShoulder.x) / 2,
         y: (leftShoulder.y + rightShoulder.y) / 2,
       } as Landmark;
-      const leanColor = issues.includes('EXCESSIVE_TORSO_LEAN') ? '#f59e0b' : accentColor;
-      drawAngleBadge(midShoulder, 'Lean', angles.torsoLeanAngle, leanColor);
-    }
 
-    // 4. Draw Depth Line Target when descending or at bottom
-    if (phase === 'descending' || phase === 'bottom') {
-      const activeHip = (leftHip?.visibility ?? 0) >= (rightHip?.visibility ?? 0) ? leftHip : rightHip;
-      if (activeHip && activeKnee) {
-        const hipY = activeHip.y * height;
-        const kneeY = activeKnee.y * height;
-
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 6]);
-
-        // Horizontal knee line guide
-        ctx.beginPath();
-        ctx.moveTo(0, kneeY);
-        ctx.lineTo(width, kneeY);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Label for depth line
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillStyle = '#38bdf8';
-        ctx.textAlign = 'left';
-        ctx.fillText('TARGET DEPTH LINE', 16, kneeY - 6);
+      if (angles.bodyAlignmentAngle !== undefined) {
+        drawAngleBadge(midShoulder, 'Body Line', angles.bodyAlignmentAngle, accentColor);
+      } else if (angles.torsoLeanAngle !== undefined) {
+        drawAngleBadge(midShoulder, 'Lean', angles.torsoLeanAngle, accentColor);
       }
     }
   }, [landmarks, angles, phase, issues, width, height, isMirrored]);

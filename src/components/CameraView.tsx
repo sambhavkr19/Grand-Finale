@@ -1,14 +1,13 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Camera, CameraOff, RefreshCw, FlipHorizontal, AlertCircle, Sparkles } from 'lucide-react';
+import { Camera, CameraOff, RefreshCw, FlipHorizontal, AlertCircle, Sparkles, Mic, MicOff, Navigation } from 'lucide-react';
 import { poseDetectorService } from '../pose/poseDetector';
-import { SquatAnalyzer } from '../exercises/squatDetector';
-import { JointAngles, Landmark, MovementPhase, SquatAnalysisResult, SquatIssue } from '../exercises/types';
+import { ExerciseAnalysisResult, IExerciseAnalyzer, JointAngles, Landmark, MovementPhase } from '../exercises/types';
 import { PoseOverlay } from './PoseOverlay';
-import { audioService } from '../utils/audio';
+import { audioService, VoiceCoachStatus } from '../utils/audio';
 
 interface CameraViewProps {
-  analyzer: SquatAnalyzer;
-  onAnalysisUpdate: (result: SquatAnalysisResult) => void;
+  analyzer: IExerciseAnalyzer;
+  onAnalysisUpdate: (result: ExerciseAnalysisResult) => void;
   isMuted: boolean;
 }
 
@@ -35,8 +34,15 @@ export const CameraView: React.FC<CameraViewProps> = ({
     hipHeightRelative: 0,
   });
   const [phase, setPhase] = useState<MovementPhase>('standing');
-  const [activeIssues, setActiveIssues] = useState<SquatIssue[]>([]);
+  const [activeIssues, setActiveIssues] = useState<string[]>([]);
   const [bodyErrorMessage, setBodyErrorMessage] = useState<string | null>(null);
+
+  // Voice Assistant state
+  const [voiceCoachStatus, setVoiceCoachStatus] = useState<VoiceCoachStatus>({
+    isSpeaking: false,
+    lastSpokenText: null,
+    voiceEnabled: true,
+  });
 
   // Container Dimensions for overlay alignment
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
@@ -46,6 +52,14 @@ export const CameraView: React.FC<CameraViewProps> = ({
 
   const animFrameIdRef = useRef<number | null>(null);
   const prevRepCountRef = useRef<number>(0);
+
+  // Subscribe to Voice Coach Status
+  useEffect(() => {
+    const unsubscribe = audioService.subscribeVoice((status) => {
+      setVoiceCoachStatus(status);
+    });
+    return unsubscribe;
+  }, []);
 
   // Sync container size dynamically
   useEffect(() => {
@@ -76,7 +90,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
 
       setLandmarks(detectedLandmarks);
 
-      // Pass landmarks to SquatAnalyzer
+      // Pass landmarks to active exercise analyzer
       const result = analyzer.analyzeFrame(detectedLandmarks);
 
       setAngles(result.angles);
@@ -84,10 +98,18 @@ export const CameraView: React.FC<CameraViewProps> = ({
       setActiveIssues(result.activeIssues.map((i) => i.id));
       setBodyErrorMessage(result.bodyVisible ? null : result.visibilityError || null);
 
-      // Check if rep count incremented
+      // 1. Rep completed voice alert
       if (result.repCount > prevRepCountRef.current) {
         prevRepCountRef.current = result.repCount;
         audioService.playRepSuccessSound();
+        audioService.speakGuidance(`Rep ${result.repCount} complete. Good form!`, true, 1800);
+      } else if (result.activeIssues.length > 0 && !result.activeIssues.some((i) => i.id === 'GOOD_FORM')) {
+        // 2. Posture deteriorating voice alert (Google Maps turn-by-turn guidance style)
+        const primaryIssue = result.activeIssues[0];
+        const adviceMessage = primaryIssue.message || result.primaryFeedback;
+        
+        audioService.playWarningSound();
+        audioService.speakGuidance(`Posture deteriorating! ${adviceMessage}`, false, 3600);
       }
 
       // Bubble up analysis result to parent App component
@@ -122,6 +144,9 @@ export const CameraView: React.FC<CameraViewProps> = ({
 
       setIsCameraStarted(true);
       setIsLoading(false);
+
+      // Announce voice coach active on camera start
+      audioService.speakGuidance(`AI Voice Coach active for ${analyzer.metadata.name}. Get into starting position.`, true, 1000);
 
       // Start processing loop
       animFrameIdRef.current = requestAnimationFrame(processFrame);
@@ -163,6 +188,13 @@ export const CameraView: React.FC<CameraViewProps> = ({
     };
   }, []);
 
+  const toggleVoiceCoach = () => {
+    const enabled = audioService.toggleVoice();
+    if (enabled) {
+      audioService.speakGuidance('AI Voice Assistant enabled.', true, 500);
+    }
+  };
+
   return (
     <div
       ref={containerRef}
@@ -199,10 +231,10 @@ export const CameraView: React.FC<CameraViewProps> = ({
           </div>
 
           <h2 className="text-2xl font-black text-white tracking-tight mb-2">
-            Real-Time Squat Form Analysis
+            Real-Time {analyzer.metadata.name} Form Analysis
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed mb-6">
-            Position your device so your full body from head to feet is visible in the frame. Your pose is processed locally in real time.
+            Position your camera so your body is clearly visible in the frame. Includes Google Maps style voice navigation posture guidance.
           </p>
 
           {cameraError && (
@@ -239,12 +271,41 @@ export const CameraView: React.FC<CameraViewProps> = ({
           <div className="absolute top-4 left-4 z-20 flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-slate-700/80 text-xs font-bold text-emerald-400 shadow-md">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              LIVE FEED
+              LIVE FEED • {analyzer.metadata.name.toUpperCase()}
             </span>
           </div>
 
+          {/* Top Center: Google Maps Style Voice Navigation Banner Overlay */}
+          {voiceCoachStatus.lastSpokenText && (
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 w-[90%] max-w-md bg-gradient-to-r from-sky-950/95 via-slate-900/95 to-indigo-950/95 backdrop-blur-md border border-sky-500/50 p-2.5 rounded-2xl shadow-2xl flex items-center gap-3 transition-all">
+              <div className="w-8 h-8 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400 shrink-0">
+                <Navigation className={`w-4 h-4 ${voiceCoachStatus.isSpeaking ? 'animate-spin' : ''}`} />
+              </div>
+              <div className="flex-1 min-w-0 text-left">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+                  <span className={`w-1.5 h-1.5 rounded-full bg-sky-400 ${voiceCoachStatus.isSpeaking ? 'animate-ping' : ''}`}></span>
+                  AI Voice Assistant Guidance
+                </div>
+                <div className="text-xs font-bold text-white truncate mt-0.5">
+                  "{voiceCoachStatus.lastSpokenText}"
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Top Right Controls */}
           <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+            <button
+              onClick={toggleVoiceCoach}
+              className={`p-2 rounded-xl backdrop-blur-md border shadow-md transition-all ${
+                voiceCoachStatus.voiceEnabled
+                  ? 'bg-sky-950/80 hover:bg-sky-900 text-sky-300 border-sky-700/80'
+                  : 'bg-slate-900/80 hover:bg-slate-800 text-slate-500 border-slate-700/80'
+              }`}
+              title={voiceCoachStatus.voiceEnabled ? 'Mute AI Voice Assistant' : 'Enable AI Voice Assistant'}
+            >
+              {voiceCoachStatus.voiceEnabled ? <Mic className="w-4 h-4 text-sky-400 animate-pulse" /> : <MicOff className="w-4 h-4" />}
+            </button>
             <button
               onClick={() => setIsMirrored(!isMirrored)}
               className="p-2 rounded-xl bg-slate-900/80 backdrop-blur-md hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/80 shadow-md transition-all"
@@ -273,3 +334,4 @@ export const CameraView: React.FC<CameraViewProps> = ({
     </div>
   );
 };
+

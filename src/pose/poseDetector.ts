@@ -65,12 +65,20 @@ export class PoseDetectorService {
     }
   }
 
+  private lastTimestampMs = -1;
+
   detectForVideo(videoElement: HTMLVideoElement, timestampMs: number): Landmark[] | null {
     if (!this.poseLandmarker || !this.isReady) return null;
     if (videoElement.readyState < 2) return null; // Ensure video metadata and frames are ready
 
     try {
-      const result = this.poseLandmarker.detectForVideo(videoElement, timestampMs);
+      let ts = Math.round(timestampMs);
+      if (ts <= this.lastTimestampMs) {
+        ts = this.lastTimestampMs + 1;
+      }
+      this.lastTimestampMs = ts;
+
+      const result = this.poseLandmarker.detectForVideo(videoElement, ts);
       if (result.landmarks && result.landmarks.length > 0) {
         return result.landmarks[0] as Landmark[];
       }

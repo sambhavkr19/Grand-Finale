@@ -28,25 +28,79 @@ export interface BodyVisibilityCheck {
   errorMessage?: string;
 }
 
+export interface JointCheckConfig {
+  idx: number;
+  name: string;
+}
+
 /**
- * Checks if the required lower and upper body landmarks are present and clearly visible in frame.
+ * Flexible visibility check for any set of key joints required by an exercise.
  */
-export function checkSquatBodyVisibility(
+export function checkExerciseBodyVisibility(
   landmarks: Landmark[],
-  minVisibility: number = 0.5
+  requiredJoints: JointCheckConfig[],
+  minVisibility: number = 0.5,
+  exerciseName: string = 'Exercise'
 ): BodyVisibilityCheck {
-  if (!landmarks || landmarks.length < 29) {
+  if (!landmarks || landmarks.length < 25) {
     return {
       isFullyVisible: false,
       missingJoints: ['Full Body'],
       isTooClose: false,
       isOutsideFrame: false,
-      errorMessage: 'No human pose detected in frame.',
+      errorMessage: 'No human pose detected in frame. Step into view.',
     };
   }
 
   const missingJoints: string[] = [];
-  const keyJoints = [
+  let outsideCount = 0;
+
+  for (const joint of requiredJoints) {
+    const lm = landmarks[joint.idx];
+    if (!lm) {
+      missingJoints.push(joint.name);
+      continue;
+    }
+
+    if (lm.visibility !== undefined && lm.visibility < minVisibility) {
+      missingJoints.push(joint.name);
+    }
+
+    const margin = 0.01;
+    if (lm.x < margin || lm.x > 1 - margin || lm.y < margin || lm.y > 1 - margin) {
+      outsideCount++;
+    }
+  }
+
+  const isOutsideFrame = outsideCount >= 2;
+  const isFullyVisible = missingJoints.length === 0 && !isOutsideFrame;
+
+  let errorMessage: string | undefined;
+  if (!isFullyVisible) {
+    if (isOutsideFrame) {
+      errorMessage = `Move back so required body parts for ${exerciseName} are in frame.`;
+    } else if (missingJoints.length > 0) {
+      errorMessage = `Ensure your ${missingJoints.slice(0, 3).join(', ')} are clearly visible to the camera.`;
+    }
+  }
+
+  return {
+    isFullyVisible,
+    missingJoints,
+    isTooClose: isOutsideFrame,
+    isOutsideFrame,
+    errorMessage,
+  };
+}
+
+/**
+ * Checks if lower and upper body landmarks are present for Squat & Lunge.
+ */
+export function checkSquatBodyVisibility(
+  landmarks: Landmark[],
+  minVisibility: number = 0.5
+): BodyVisibilityCheck {
+  const squatJoints: JointCheckConfig[] = [
     { idx: POSE_LANDMARKS.LEFT_SHOULDER, name: 'Left Shoulder' },
     { idx: POSE_LANDMARKS.RIGHT_SHOULDER, name: 'Right Shoulder' },
     { idx: POSE_LANDMARKS.LEFT_HIP, name: 'Left Hip' },
@@ -57,47 +111,7 @@ export function checkSquatBodyVisibility(
     { idx: POSE_LANDMARKS.RIGHT_ANKLE, name: 'Right Ankle' },
   ];
 
-  let outsideCount = 0;
-
-  for (const joint of keyJoints) {
-    const lm = landmarks[joint.idx];
-    if (!lm) {
-      missingJoints.push(joint.name);
-      continue;
-    }
-
-    // Check visibility score if available
-    if (lm.visibility !== undefined && lm.visibility < minVisibility) {
-      missingJoints.push(joint.name);
-    }
-
-    // Check if coordinates lie outside standard normalized frame boundaries [0, 1]
-    const margin = 0.02;
-    if (lm.x < margin || lm.x > 1 - margin || lm.y < margin || lm.y > 1 - margin) {
-      outsideCount++;
-    }
-  }
-
-  const isOutsideFrame = outsideCount >= 2;
-  const isTooClose = missingJoints.includes('Left Ankle') || missingJoints.includes('Right Ankle') || isOutsideFrame;
-  const isFullyVisible = missingJoints.length === 0 && !isOutsideFrame;
-
-  let errorMessage: string | undefined;
-  if (!isFullyVisible) {
-    if (isTooClose || isOutsideFrame) {
-      errorMessage = 'Please move back so your full body is visible.';
-    } else {
-      errorMessage = `Missing visible keypoints: ${missingJoints.slice(0, 3).join(', ')}. Please step back into frame.`;
-    }
-  }
-
-  return {
-    isFullyVisible,
-    missingJoints,
-    isTooClose,
-    isOutsideFrame,
-    errorMessage,
-  };
+  return checkExerciseBodyVisibility(landmarks, squatJoints, minVisibility, 'Squat');
 }
 
 /**

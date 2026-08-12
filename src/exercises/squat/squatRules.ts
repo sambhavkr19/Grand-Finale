@@ -1,5 +1,11 @@
-import { SquatThresholds } from '../config/thresholds';
-import { FormIssueDetail, FormScoreBreakdown, SquatIssue } from './types';
+import { SquatThresholds } from '../../config/thresholds';
+import { FormIssueDetail, FormScoreBreakdown } from '../types';
+
+export type SquatIssue =
+  | 'INSUFFICIENT_DEPTH'
+  | 'EXCESSIVE_TORSO_LEAN'
+  | 'POOR_KNEE_ALIGNMENT'
+  | 'GOOD_FORM';
 
 export const SQUAT_ISSUE_DEFINITIONS: Record<SquatIssue, FormIssueDetail> = {
   INSUFFICIENT_DEPTH: {
@@ -28,48 +34,34 @@ export const SQUAT_ISSUE_DEFINITIONS: Record<SquatIssue, FormIssueDetail> = {
   },
 };
 
-/**
- * Calculates depth score (0-100) based on minimum knee angle reached during squat.
- */
 export function calculateDepthScore(minKneeAngle: number, thresholds: SquatThresholds): number {
   if (minKneeAngle <= thresholds.idealDepthAngle) {
-    return 100; // Perfect depth (below parallel)
+    return 100;
   } else if (minKneeAngle <= thresholds.bottomKneeAngleTarget) {
-    // Satisfactory depth (90-95 deg) -> 85-99
     const ratio = (thresholds.bottomKneeAngleTarget - minKneeAngle) / (thresholds.bottomKneeAngleTarget - thresholds.idealDepthAngle);
     return Math.round(85 + ratio * 14);
   } else if (minKneeAngle <= thresholds.depthWarningThreshold) {
-    // Partial depth (96-100 deg) -> 60-84
     const ratio = (thresholds.depthWarningThreshold - minKneeAngle) / (thresholds.depthWarningThreshold - thresholds.bottomKneeAngleTarget);
     return Math.round(60 + ratio * 24);
   } else {
-    // Too shallow (> 100 deg)
     const excess = minKneeAngle - thresholds.depthWarningThreshold;
     return Math.max(0, Math.round(60 - excess * 2));
   }
 }
 
-/**
- * Calculates torso score (0-100) based on maximum forward lean angle during squat.
- */
 export function calculateTorsoScore(maxTorsoLean: number, thresholds: SquatThresholds): number {
   if (maxTorsoLean <= thresholds.idealTorsoLeanMax) {
-    return 100; // Upright chest
+    return 100;
   } else if (maxTorsoLean <= thresholds.maxAllowedTorsoLean) {
-    // Acceptable lean (25-42 deg) -> 75-99
     const range = thresholds.maxAllowedTorsoLean - thresholds.idealTorsoLeanMax;
     const ratio = (thresholds.maxAllowedTorsoLean - maxTorsoLean) / range;
     return Math.round(75 + ratio * 24);
   } else {
-    // Excessive lean (> 42 deg)
     const excess = maxTorsoLean - thresholds.maxAllowedTorsoLean;
     return Math.max(0, Math.round(75 - excess * 3));
   }
 }
 
-/**
- * Calculates knee alignment score (0-100).
- */
 export function calculateKneeScore(worstValgusScore: number, thresholds: SquatThresholds): number {
   if (worstValgusScore >= thresholds.idealKneeValgusScore) {
     return 100;
@@ -82,9 +74,6 @@ export function calculateKneeScore(worstValgusScore: number, thresholds: SquatTh
   }
 }
 
-/**
- * Computes weighted total form score (0-100) and detects current form issues.
- */
 export function evaluateSquatForm(
   minKneeAngle: number,
   maxTorsoLean: number,
@@ -106,17 +95,14 @@ export function evaluateSquatForm(
 
   const issues: SquatIssue[] = [];
 
-  // Check Depth Issue
   if (minKneeAngle > thresholds.depthWarningThreshold) {
     issues.push('INSUFFICIENT_DEPTH');
   }
 
-  // Check Torso Lean Issue
   if (maxTorsoLean > thresholds.maxAllowedTorsoLean) {
     issues.push('EXCESSIVE_TORSO_LEAN');
   }
 
-  // Check Knee Alignment Issue
   if (worstKneeValgus < thresholds.kneeValgusWarningScore) {
     issues.push('POOR_KNEE_ALIGNMENT');
   }
