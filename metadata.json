@@ -1,0 +1,6 @@
+{
+  "name": "AI Squat Coach",
+  "description": "Real-time AI-powered webcam squat form analysis and rep counter",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
