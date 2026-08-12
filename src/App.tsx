@@ -78,7 +78,7 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-lg font-black tracking-tight text-white">AI Squat Coach</h1>
+                <h1 className="text-lg font-black tracking-tight text-white">AI Posture Coach</h1>
                 <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
                   MVP v1.0
                 </span>
@@ -162,9 +162,9 @@ export default function App() {
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-slate-400">
             <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>AI Squat Coach is designed for fitness guidance and posture feedback. Does NOT provide medical diagnosis or injury prevention advice.</span>
+            <span>AI Posture Coach is designed for fitness guidance and posture feedback. Does NOT provide medical diagnosis or injury prevention advice.</span>
           </div>
-          <div>© {new Date().getFullYear()} AI Squat Coach MVP</div>
+          <div>© {new Date().getFullYear()} AI Posture Coach MVP</div>
         </div>
       </footer>
 

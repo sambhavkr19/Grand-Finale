@@ -1,6 +1,10 @@
 {
-  "name": "AI Squat Coach",
-  "description": "Real-time AI-powered webcam squat form analysis and rep counter",
-  "requestFramePermissions": ["camera"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "AI Posture Coach",
+  "description": "Real-time AI-powered webcam posture and exercise form analysis",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
