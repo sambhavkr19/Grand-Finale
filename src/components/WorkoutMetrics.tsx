@@ -64,6 +64,18 @@ export const WorkoutMetrics: React.FC<WorkoutMetricsProps> = ({
   // Get dynamic phase options based on exercise ID
   const getPhasesForExercise = (id: ExerciseId): { id: string; label: string }[] => {
     switch (id) {
+      case 'treePose':
+      case 'warrior2':
+      case 'downwardDog':
+      case 'cobraPose':
+      case 'chairPose':
+      case 'trianglePose':
+        return [
+          { id: 'entering pose', label: 'Entering' },
+          { id: 'holding pose', label: 'Holding' },
+          { id: 'pose held', label: 'Pose Held' },
+          { id: 'releasing', label: 'Releasing' },
+        ];
       case 'pushup':
         return [
           { id: 'top', label: 'Top Plank' },
@@ -161,20 +173,22 @@ export const WorkoutMetrics: React.FC<WorkoutMetricsProps> = ({
 
       {/* Main Stats Grid: Reps & Form Score */}
       <div className="grid grid-cols-2 gap-4">
-        {/* Rep Counter Card */}
+        {/* Rep / Hold Counter Card */}
         <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 flex flex-col justify-between relative overflow-hidden group">
           <div className="text-xs font-semibold uppercase text-slate-400 flex items-center gap-1.5">
             <Activity className="w-3.5 h-3.5 text-emerald-400" />
-            Rep Counter
+            {exerciseMetadata.category === 'Yoga & Balance' ? 'Completed Holds' : 'Rep Counter'}
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-5xl font-black text-white tracking-tight transition-transform duration-200">
               {repCount}
             </span>
-            <span className="text-sm font-semibold text-slate-400">reps</span>
+            <span className="text-sm font-semibold text-slate-400">
+              {exerciseMetadata.category === 'Yoga & Balance' ? 'holds' : 'reps'}
+            </span>
           </div>
           <div className="mt-2 text-[11px] text-slate-500">
-            Validated cycle repetitions
+            {exerciseMetadata.category === 'Yoga & Balance' ? '5s validated pose holds' : 'Validated cycle repetitions'}
           </div>
         </div>
 

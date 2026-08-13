@@ -58,6 +58,29 @@ export const ThresholdsModal: React.FC<ThresholdsModalProps> = ({
 
         {/* Form Controls */}
         <div className="flex flex-col gap-4 text-xs">
+          {/* Min Form Score Required to Count Rep/Hold */}
+          <div className="flex flex-col gap-1.5 bg-gradient-to-r from-emerald-950/80 to-teal-950/80 p-4 rounded-xl border border-emerald-500/40 shadow-lg">
+            <div className="flex justify-between items-center font-bold">
+              <span className="text-white text-sm flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                Min Form Score Required to Count Rep/Hold
+              </span>
+              <span className="text-emerald-400 font-black text-base">{config.minFormScoreToCountRep}%</span>
+            </div>
+            <input
+              type="range"
+              min="50"
+              max="95"
+              step="5"
+              value={config.minFormScoreToCountRep}
+              onChange={(e) => handleChange('minFormScoreToCountRep', Number(e.target.value))}
+              className="accent-emerald-400 h-2 bg-slate-800 rounded-lg cursor-pointer"
+            />
+            <span className="text-[11px] text-emerald-300 font-medium leading-relaxed">
+              Quantify accuracy quality threshold: Reps or pose holds scoring below {config.minFormScoreToCountRep}% will be rejected and NOT counted in reps.
+            </span>
+          </div>
+
           {/* Bottom Depth Angle Target */}
           <div className="flex flex-col gap-1.5 bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
             <div className="flex justify-between font-bold">

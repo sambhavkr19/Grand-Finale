@@ -49,6 +49,7 @@ export class SquatAnalyzer implements IExerciseAnalyzer {
   private prevValgusScore: number | null = null;
 
   private overallFormScore: number = 100;
+  private lastRejectedFeedback: string | null = null;
 
   constructor(customThresholds?: Partial<SquatThresholds>) {
     if (customThresholds) {
@@ -166,6 +167,32 @@ export class SquatAnalyzer implements IExerciseAnalyzer {
       hipHeightRelative,
     };
 
+    // Exercise Isolation Check: Detect if user is lying on floor in horizontal plank/push-up position
+    const isHorizontalPlank =
+      midShoulder.y > midHip.y - 0.04 && Math.abs(midShoulder.x - midHip.x) > 0.25;
+
+    if (isHorizontalPlank) {
+      this.phase = 'standing';
+      return {
+        exerciseId: 'squat',
+        exerciseName: 'Squat',
+        phase: 'standing',
+        repCount: this.repCount,
+        liveFormScore: savedScore ?? 100,
+        activeIssues: [{
+          id: 'FLOOR_POSITION_DETECTED',
+          title: 'Exercise Conflict',
+          message: 'Floor position detected! Stand upright for Squats.',
+          severity: 'critical',
+        }],
+        primaryFeedback: 'Floor position detected! Stand upright for Squats.',
+        bodyVisible: true,
+        primaryMetrics: this.getPrimaryMetrics(angles),
+        lastCompletedRep: undefined,
+        angles,
+      };
+    }
+
     if (this.phase !== 'standing') {
       this.currentRepMinKneeAngle = Math.min(this.currentRepMinKneeAngle, primaryKneeAngle);
       this.currentRepMaxTorsoLean = Math.max(this.currentRepMaxTorsoLean, torsoLeanAngle);
@@ -177,7 +204,7 @@ export class SquatAnalyzer implements IExerciseAnalyzer {
     // Squat State Machine: standing -> descending -> bottom -> ascending -> standing
     switch (this.phase) {
       case 'standing':
-        if (primaryKneeAngle < 155) {
+        if (primaryKneeAngle < 158) {
           this.phase = 'descending';
           this.currentRepMinKneeAngle = primaryKneeAngle;
           this.currentRepMaxTorsoLean = torsoLeanAngle;
@@ -186,25 +213,24 @@ export class SquatAnalyzer implements IExerciseAnalyzer {
         break;
 
       case 'descending':
-        if (primaryKneeAngle <= 120) {
+        if (primaryKneeAngle <= 135) {
           this.phase = 'bottom';
-        } else if (primaryKneeAngle >= 155) {
+        } else if (primaryKneeAngle >= 160) {
           this.phase = 'standing';
         }
         break;
 
       case 'bottom':
-        if (primaryKneeAngle > this.currentRepMinKneeAngle + 8) {
+        if (primaryKneeAngle > this.currentRepMinKneeAngle + 6 || primaryKneeAngle >= 140) {
           this.phase = 'ascending';
         }
         break;
 
       case 'ascending':
-        // Count rep if reached near standing (>=138) or if starting a new descending rep after reaching depth
-        if (primaryKneeAngle >= 138 || primaryKneeAngle < this.currentRepMinKneeAngle + 15) {
-          const nextPhase: MovementPhase = primaryKneeAngle >= 138 ? 'standing' : 'descending';
+        // Count rep if reached near standing (>=142) or if starting a new descending rep after reaching depth
+        if (primaryKneeAngle >= 142 || primaryKneeAngle < this.currentRepMinKneeAngle + 15) {
+          const nextPhase: MovementPhase = primaryKneeAngle >= 142 ? 'standing' : 'descending';
           this.phase = nextPhase;
-          this.repCount += 1;
 
           const formEval = evaluateSquatForm(
             this.currentRepMinKneeAngle,
@@ -213,30 +239,39 @@ export class SquatAnalyzer implements IExerciseAnalyzer {
             this.thresholds
           );
 
-          lastCompletedRep = {
-            repNumber: this.repCount,
-            timestamp: Date.now(),
-            phase: nextPhase,
-            totalScore: formEval.scoreBreakdown.totalScore,
-            minKneeAngle: Math.round(this.currentRepMinKneeAngle),
-            maxTorsoLean: Math.round(this.currentRepMaxTorsoLean),
-            worstKneeValgus: Math.round(this.currentRepWorstKneeValgus),
-            scoreBreakdown: formEval.scoreBreakdown,
-            issues: formEval.issues,
-            feedback: formEval.issueDetails.map((i) => i.message),
-            metricsSummary: {
+          const totalScore = formEval.scoreBreakdown.totalScore;
+          const minRequired = this.thresholds.minFormScoreToCountRep ?? 70;
+
+          if (totalScore >= minRequired) {
+            this.repCount += 1;
+
+            lastCompletedRep = {
+              repNumber: this.repCount,
+              timestamp: Date.now(),
+              phase: nextPhase,
+              totalScore,
               minKneeAngle: Math.round(this.currentRepMinKneeAngle),
               maxTorsoLean: Math.round(this.currentRepMaxTorsoLean),
-              kneeValgusScore: Math.round(this.currentRepWorstKneeValgus),
-            },
-          };
+              worstKneeValgus: Math.round(this.currentRepWorstKneeValgus),
+              scoreBreakdown: formEval.scoreBreakdown,
+              issues: formEval.issues,
+              feedback: formEval.issueDetails.map((i) => i.message),
+              metricsSummary: {
+                minKneeAngle: Math.round(this.currentRepMinKneeAngle),
+                maxTorsoLean: Math.round(this.currentRepMaxTorsoLean),
+                kneeValgusScore: Math.round(this.currentRepWorstKneeValgus),
+              },
+            };
 
-          this.repHistory.push(lastCompletedRep);
+            this.repHistory.push(lastCompletedRep);
 
-          const totalScores = this.repHistory.map((r) => r.totalScore);
-          this.overallFormScore = Math.round(
-            totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
-          );
+            const totalScores = this.repHistory.map((r) => r.totalScore);
+            this.overallFormScore = Math.round(
+              totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
+            );
+          } else {
+            this.lastRejectedFeedback = `Squat score (${totalScore}%) is below your required ${minRequired}% threshold. Rep not counted — improve form!`;
+          }
 
           this.currentRepMinKneeAngle = nextPhase === 'descending' ? primaryKneeAngle : 180;
           this.currentRepMaxTorsoLean = nextPhase === 'descending' ? torsoLeanAngle : 0;
@@ -256,7 +291,7 @@ export class SquatAnalyzer implements IExerciseAnalyzer {
       this.thresholds
     );
 
-    const liveFormScore: number | null = this.repCount > 0 ? this.overallFormScore : null;
+    const liveFormScore: number = this.repCount > 0 ? this.overallFormScore : liveEvaluation.scoreBreakdown.totalScore;
 
     let primaryFeedback = 'Good form. Maintain posture.';
     if (this.repCount === 0 && this.phase === 'standing') {

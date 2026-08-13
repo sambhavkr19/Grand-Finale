@@ -4,6 +4,9 @@
  */
 
 export interface SquatThresholds {
+  // Required Minimum Form Score to Count Rep/Hold (%)
+  minFormScoreToCountRep: number; // e.g. 70%
+
   // Movement Phase Angle Thresholds (degrees)
   standingKneeAngle: number;    // Knee angle >= 155° -> Standing
   descendingKneeAngle: number;  // Knee angle < 145° -> Descending transition
@@ -32,6 +35,7 @@ export interface SquatThresholds {
 }
 
 export const DEFAULT_SQUAT_THRESHOLDS: SquatThresholds = {
+  minFormScoreToCountRep: 70,
   standingKneeAngle: 155,
   descendingKneeAngle: 145,
   bottomKneeAngleTarget: 95,

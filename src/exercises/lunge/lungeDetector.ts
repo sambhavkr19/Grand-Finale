@@ -47,6 +47,13 @@ export class LungeAnalyzer implements IExerciseAnalyzer {
   private prevValgusScore: number | null = null;
 
   private overallFormScore: number = 100;
+  private minFormScoreToCountRep: number = 70;
+
+  public updateThresholds(newThresholds: Record<string, unknown>): void {
+    if (typeof newThresholds.minFormScoreToCountRep === 'number') {
+      this.minFormScoreToCountRep = newThresholds.minFormScoreToCountRep;
+    }
+  }
 
   public reset(): void {
     this.phase = 'standing';
@@ -142,6 +149,33 @@ export class LungeAnalyzer implements IExerciseAnalyzer {
     const primaryKneeAngle = Math.min(leftKneeAngle, rightKneeAngle);
     const leadingLegName = leftKneeAngle < rightKneeAngle ? 'Left Leg' : 'Right Leg';
 
+    // Exercise Isolation Check: Detect if user is doing a bilateral Squat instead of a split Lunge
+    const kneeSymmetryDiff = Math.abs(leftKneeAngle - rightKneeAngle);
+    const isBilateralSquat = primaryKneeAngle < 140 && kneeSymmetryDiff < 10;
+
+    if (isBilateralSquat && this.phase !== 'standing') {
+      this.phase = 'standing';
+      this.currentRepMinKneeAngle = 180;
+      return {
+        exerciseId: 'lunge',
+        exerciseName: 'Lunge',
+        phase: 'standing',
+        repCount: this.repCount,
+        liveFormScore: savedScore,
+        activeIssues: [{
+          id: 'BILATERAL_SQUAT_DETECTED',
+          title: 'Exercise Conflict',
+          message: 'Bilateral squat detected! Step one leg forward into split stance for Lunges.',
+          severity: 'critical',
+        }],
+        primaryFeedback: 'Bilateral squat detected! Step one leg forward into split stance for Lunges.',
+        bodyVisible: true,
+        primaryMetrics: this.getPrimaryMetrics(Math.round(primaryKneeAngle), Math.round(torsoLeanAngle), leadingLegName),
+        lastCompletedRep: undefined,
+        angles: this.getEmptyAngles(),
+      };
+    }
+
     if (this.phase !== 'standing') {
       this.currentRepMinKneeAngle = Math.min(this.currentRepMinKneeAngle, primaryKneeAngle);
       this.currentRepMaxTorsoLean = Math.max(this.currentRepMaxTorsoLean, torsoLeanAngle);
@@ -179,8 +213,6 @@ export class LungeAnalyzer implements IExerciseAnalyzer {
         // Count rep if reached near standing (>=138) or stepping into new lunge
         if (primaryKneeAngle >= 138 || primaryKneeAngle < this.currentRepMinKneeAngle + 15) {
           const nextPhase: MovementPhase = primaryKneeAngle >= 138 ? 'standing' : 'descending';
-          this.phase = nextPhase;
-          this.repCount += 1;
 
           const formEval = evaluateLungeForm(
             this.currentRepMinKneeAngle,
@@ -189,26 +221,33 @@ export class LungeAnalyzer implements IExerciseAnalyzer {
             this.thresholds
           );
 
-          lastCompletedRep = {
-            repNumber: this.repCount,
-            timestamp: Date.now(),
-            phase: nextPhase,
-            totalScore: formEval.scoreBreakdown.totalScore,
-            issues: formEval.issues,
-            feedback: formEval.issueDetails.map((i) => i.message),
-            metricsSummary: {
-              leadKneeAngle: Math.round(this.currentRepMinKneeAngle),
-              torsoLean: Math.round(this.currentRepMaxTorsoLean),
-              leadLeg: leadingLegName,
-            },
-          };
+          if (formEval.scoreBreakdown.totalScore >= this.minFormScoreToCountRep) {
+            this.phase = nextPhase;
+            this.repCount += 1;
 
-          this.repHistory.push(lastCompletedRep);
+            lastCompletedRep = {
+              repNumber: this.repCount,
+              timestamp: Date.now(),
+              phase: nextPhase,
+              totalScore: formEval.scoreBreakdown.totalScore,
+              issues: formEval.issues,
+              feedback: formEval.issueDetails.map((i) => i.message),
+              metricsSummary: {
+                leadKneeAngle: Math.round(this.currentRepMinKneeAngle),
+                torsoLean: Math.round(this.currentRepMaxTorsoLean),
+                leadLeg: leadingLegName,
+              },
+            };
 
-          const totalScores = this.repHistory.map((r) => r.totalScore);
-          this.overallFormScore = Math.round(
-            totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
-          );
+            this.repHistory.push(lastCompletedRep);
+
+            const totalScores = this.repHistory.map((r) => r.totalScore);
+            this.overallFormScore = Math.round(
+              totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
+            );
+          } else {
+            this.phase = 'standing';
+          }
 
           this.currentRepMinKneeAngle = nextPhase === 'descending' ? primaryKneeAngle : 180;
           this.currentRepMaxTorsoLean = nextPhase === 'descending' ? torsoLeanAngle : 0;
@@ -227,7 +266,7 @@ export class LungeAnalyzer implements IExerciseAnalyzer {
       this.thresholds
     );
 
-    const liveFormScore: number | null = this.repCount > 0 ? this.overallFormScore : null;
+    const liveFormScore: number = this.repCount > 0 ? this.overallFormScore : liveEvaluation.scoreBreakdown.totalScore;
 
     let primaryFeedback = 'Good lunge posture! Push back up.';
     if (this.repCount === 0 && this.phase === 'standing') {

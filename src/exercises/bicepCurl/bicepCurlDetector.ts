@@ -46,6 +46,13 @@ export class BicepCurlAnalyzer implements IExerciseAnalyzer {
   private prevSway: number | null = null;
 
   private overallFormScore: number = 100;
+  private minFormScoreToCountRep: number = 70;
+
+  public updateThresholds(newThresholds: Record<string, unknown>): void {
+    if (typeof newThresholds.minFormScoreToCountRep === 'number') {
+      this.minFormScoreToCountRep = newThresholds.minFormScoreToCountRep;
+    }
+  }
 
   public reset(): void {
     this.phase = 'arm extended';
@@ -121,6 +128,10 @@ export class BicepCurlAnalyzer implements IExerciseAnalyzer {
     const rightWrist = landmarks[POSE_LANDMARKS.RIGHT_WRIST];
     const leftHipLM = landmarks[POSE_LANDMARKS.LEFT_HIP];
     const rightHipLM = landmarks[POSE_LANDMARKS.RIGHT_HIP];
+    const leftKneeLM = landmarks[POSE_LANDMARKS.LEFT_KNEE];
+    const rightKneeLM = landmarks[POSE_LANDMARKS.RIGHT_KNEE];
+    const leftAnkleLM = landmarks[POSE_LANDMARKS.LEFT_ANKLE];
+    const rightAnkleLM = landmarks[POSE_LANDMARKS.RIGHT_ANKLE];
 
     const rawLeftElbowAngle = calculateAngle2D(leftShoulder, leftElbow, leftWrist);
     const rawRightElbowAngle = calculateAngle2D(rightShoulder, rightElbow, rightWrist);
@@ -139,6 +150,51 @@ export class BicepCurlAnalyzer implements IExerciseAnalyzer {
     this.prevSway = swayAngle;
 
     const primaryElbowAngle = Math.min(leftElbowAngle, rightElbowAngle);
+
+    // Exercise Isolation Check: Detect if user is Squatting or Overhead Pressing instead of Bicep Curling
+    let isSquattingMotion = false;
+    if (
+      leftKneeLM && rightKneeLM && leftAnkleLM && rightAnkleLM &&
+      (leftKneeLM.visibility ?? 1) > 0.3 && (rightKneeLM.visibility ?? 1) > 0.3
+    ) {
+      const lKneeA = calculateAngle2D(leftHipLM, leftKneeLM, leftAnkleLM);
+      const rKneeA = calculateAngle2D(rightHipLM, rightKneeLM, rightAnkleLM);
+      if (Math.min(lKneeA, rKneeA) < 135) {
+        isSquattingMotion = true;
+      }
+    }
+
+    const wristsAboveShoulders = ((leftWrist.y + rightWrist.y) / 2) < ((leftShoulder.y + rightShoulder.y) / 2);
+
+    if (isSquattingMotion || wristsAboveShoulders) {
+      this.phase = 'arm extended';
+      this.currentRepMinElbowAngle = 180;
+      this.currentRepMaxExtension = 0;
+      this.currentRepMaxSway = 0;
+
+      const issueMessage = isSquattingMotion
+        ? 'Squat motion detected! Keep legs still to isolate Bicep Curls.'
+        : 'Overhead press detected! Keep elbows near ribs for Bicep Curls.';
+
+      return {
+        exerciseId: 'bicepCurl',
+        exerciseName: 'Bicep Curl',
+        phase: 'arm extended',
+        repCount: this.repCount,
+        liveFormScore: savedScore,
+        activeIssues: [{
+          id: isSquattingMotion ? 'SQUAT_MOTION_DETECTED' : 'OVERHEAD_PRESS_DETECTED',
+          title: 'Exercise Conflict',
+          message: issueMessage,
+          severity: 'critical',
+        }],
+        primaryFeedback: issueMessage,
+        bodyVisible: true,
+        primaryMetrics: this.getPrimaryMetrics(Math.round(primaryElbowAngle), Math.round(swayAngle)),
+        lastCompletedRep: undefined,
+        angles: this.getEmptyAngles(),
+      };
+    }
 
     if (this.phase !== 'arm extended') {
       this.currentRepMinElbowAngle = Math.min(this.currentRepMinElbowAngle, primaryElbowAngle);
@@ -177,8 +233,6 @@ export class BicepCurlAnalyzer implements IExerciseAnalyzer {
         // Count rep if reached extension (>=130) or curling back up for next rep
         if (primaryElbowAngle >= 130 || primaryElbowAngle < this.currentRepMinElbowAngle + 15) {
           const nextPhase: MovementPhase = primaryElbowAngle >= 130 ? 'arm extended' : 'curling';
-          this.phase = nextPhase;
-          this.repCount += 1;
 
           const formEval = evaluateBicepCurlForm(
             this.currentRepMinElbowAngle,
@@ -187,25 +241,32 @@ export class BicepCurlAnalyzer implements IExerciseAnalyzer {
             this.thresholds
           );
 
-          lastCompletedRep = {
-            repNumber: this.repCount,
-            timestamp: Date.now(),
-            phase: nextPhase,
-            totalScore: formEval.scoreBreakdown.totalScore,
-            issues: formEval.issues,
-            feedback: formEval.issueDetails.map((i) => i.message),
-            metricsSummary: {
-              minElbowAngle: Math.round(this.currentRepMinElbowAngle),
-              maxSway: Math.round(this.currentRepMaxSway),
-            },
-          };
+          if (formEval.scoreBreakdown.totalScore >= this.minFormScoreToCountRep) {
+            this.phase = nextPhase;
+            this.repCount += 1;
 
-          this.repHistory.push(lastCompletedRep);
+            lastCompletedRep = {
+              repNumber: this.repCount,
+              timestamp: Date.now(),
+              phase: nextPhase,
+              totalScore: formEval.scoreBreakdown.totalScore,
+              issues: formEval.issues,
+              feedback: formEval.issueDetails.map((i) => i.message),
+              metricsSummary: {
+                minElbowAngle: Math.round(this.currentRepMinElbowAngle),
+                maxSway: Math.round(this.currentRepMaxSway),
+              },
+            };
 
-          const totalScores = this.repHistory.map((r) => r.totalScore);
-          this.overallFormScore = Math.round(
-            totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
-          );
+            this.repHistory.push(lastCompletedRep);
+
+            const totalScores = this.repHistory.map((r) => r.totalScore);
+            this.overallFormScore = Math.round(
+              totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
+            );
+          } else {
+            this.phase = 'arm extended';
+          }
 
           this.currentRepMinElbowAngle = nextPhase === 'curling' ? primaryElbowAngle : 180;
           this.currentRepMaxExtension = nextPhase === 'curling' ? primaryElbowAngle : 0;
@@ -224,7 +285,7 @@ export class BicepCurlAnalyzer implements IExerciseAnalyzer {
       this.thresholds
     );
 
-    const liveFormScore: number | null = this.repCount > 0 ? this.overallFormScore : null;
+    const liveFormScore: number = this.repCount > 0 ? this.overallFormScore : liveEvaluation.scoreBreakdown.totalScore;
 
     let primaryFeedback = 'Good curl. Control the lowering phase.';
     if (this.repCount === 0 && this.phase === 'arm extended') {

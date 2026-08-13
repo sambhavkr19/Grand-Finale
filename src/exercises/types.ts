@@ -9,7 +9,18 @@ export interface Landmark {
   visibility?: number;
 }
 
-export type ExerciseId = 'squat' | 'pushup' | 'bicepCurl' | 'lunge' | 'shoulderPress';
+export type ExerciseId =
+  | 'squat'
+  | 'pushup'
+  | 'bicepCurl'
+  | 'lunge'
+  | 'shoulderPress'
+  | 'treePose'
+  | 'warrior2'
+  | 'downwardDog'
+  | 'cobraPose'
+  | 'chairPose'
+  | 'trianglePose';
 
 export type MovementPhase =
   // Squat & Lunge
@@ -26,7 +37,12 @@ export type MovementPhase =
   // Shoulder Press
   | 'starting position'
   | 'pressing'
-  | 'overhead';
+  | 'overhead'
+  // Yoga & Balance Poses
+  | 'entering pose'
+  | 'holding pose'
+  | 'pose held'
+  | 'releasing';
 
 export interface FormIssueDetail {
   id: string;
@@ -56,7 +72,7 @@ export interface ExerciseRepData {
 export interface ExerciseMetadata {
   id: ExerciseId;
   name: string;
-  category: 'Lower Body' | 'Upper Body' | 'Core';
+  category: 'Lower Body' | 'Upper Body' | 'Core' | 'Yoga & Balance';
   description: string;
   instructions: string[];
   requiredJoints: string[];

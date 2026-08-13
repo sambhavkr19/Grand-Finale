@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, RotateCcw, ListOrdered, Award, Info } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RotateCcw, ListOrdered, Award, Info, Save } from 'lucide-react';
 import { ExerciseRepData, FormIssueDetail } from '../exercises/types';
 
 interface FeedbackPanelProps {
@@ -7,6 +7,7 @@ interface FeedbackPanelProps {
   activeIssues: FormIssueDetail[];
   repHistory: ExerciseRepData[];
   onResetSession: () => void;
+  onSaveSession?: () => void;
   exerciseName: string;
   instructions: string[];
   liveFormScore?: number | null;
@@ -17,6 +18,7 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
   activeIssues,
   repHistory,
   onResetSession,
+  onSaveSession,
   exerciseName,
   instructions,
   liveFormScore,
@@ -39,13 +41,24 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
           </h2>
         </div>
         {repHistory.length > 0 && (
-          <button
-            onClick={onResetSession}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition-colors border border-slate-700/60"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Reps
-          </button>
+          <div className="flex items-center gap-2">
+            {onSaveSession && (
+              <button
+                onClick={onSaveSession}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors shadow-md shadow-emerald-500/20 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Save Set
+              </button>
+            )}
+            <button
+              onClick={onResetSession}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition-colors border border-slate-700/60 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset
+            </button>
+          </div>
         )}
       </div>
 

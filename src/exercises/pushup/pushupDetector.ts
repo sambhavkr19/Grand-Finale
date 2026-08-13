@@ -32,6 +32,13 @@ export class PushupAnalyzer implements IExerciseAnalyzer {
   public metadata = PUSHUP_METADATA;
 
   private thresholds: PushupThresholds = DEFAULT_PUSHUP_THRESHOLDS;
+  private minFormScoreToCountRep: number = 70;
+
+  public updateThresholds(newThresholds: Record<string, unknown>): void {
+    if (typeof newThresholds.minFormScoreToCountRep === 'number') {
+      this.minFormScoreToCountRep = newThresholds.minFormScoreToCountRep;
+    }
+  }
 
   private phase: MovementPhase = 'top';
   private repCount: number = 0;
@@ -47,6 +54,7 @@ export class PushupAnalyzer implements IExerciseAnalyzer {
   private prevBodyAlignment: number | null = null;
 
   private overallFormScore: number = 100;
+  private lastRejectedFeedback: string | null = null;
 
   public reset(): void {
     this.phase = 'top';
@@ -153,6 +161,31 @@ export class PushupAnalyzer implements IExerciseAnalyzer {
     const primaryElbowAngle = Math.min(leftElbowAngle, rightElbowAngle);
     const bodyAlignmentDev = Math.abs(180 - bodyAlignmentAngle);
 
+    // Exercise Isolation Check: Detect if user is Standing Upright (Bicep Curl / Press / Squat) instead of Plank Position
+    const isStandingUpright = (midHip.y - midShoulder.y) > 0.22 && Math.abs(midShoulder.x - midHip.x) < 0.15;
+    if (isStandingUpright) {
+      this.phase = 'top';
+      this.currentRepMinElbowAngle = 180;
+      return {
+        exerciseId: 'pushup',
+        exerciseName: 'Push-up',
+        phase: 'top',
+        repCount: this.repCount,
+        liveFormScore: savedScore,
+        activeIssues: [{
+          id: 'STANDING_POSTURE_DETECTED',
+          title: 'Exercise Conflict',
+          message: 'Standing posture detected! Get into plank position on floor for Push-ups.',
+          severity: 'critical',
+        }],
+        primaryFeedback: 'Standing posture detected! Get into plank position on floor for Push-ups.',
+        bodyVisible: true,
+        primaryMetrics: this.getPrimaryMetrics(Math.round(primaryElbowAngle), Math.round(bodyAlignmentAngle)),
+        lastCompletedRep: undefined,
+        angles: this.getEmptyAngles(),
+      };
+    }
+
     const isSagging = midHip.y > midShoulder.y + 0.12 && bodyAlignmentDev > 15;
     const isPiking = midHip.y < midShoulder.y - 0.12 && bodyAlignmentDev > 15;
 
@@ -196,7 +229,6 @@ export class PushupAnalyzer implements IExerciseAnalyzer {
         if (primaryElbowAngle >= 135 || primaryElbowAngle < this.currentRepMinElbowAngle + 15) {
           const nextPhase: MovementPhase = primaryElbowAngle >= 135 ? 'top' : 'descending';
           this.phase = nextPhase;
-          this.repCount += 1;
 
           const formEval = evaluatePushupForm(
             this.currentRepMinElbowAngle,
@@ -206,25 +238,33 @@ export class PushupAnalyzer implements IExerciseAnalyzer {
             this.thresholds
           );
 
-          lastCompletedRep = {
-            repNumber: this.repCount,
-            timestamp: Date.now(),
-            phase: nextPhase,
-            totalScore: formEval.scoreBreakdown.totalScore,
-            issues: formEval.issues,
-            feedback: formEval.issueDetails.map((i) => i.message),
-            metricsSummary: {
-              minElbowAngle: Math.round(this.currentRepMinElbowAngle),
-              bodyAlignmentDev: Math.round(this.currentRepWorstBodyDev),
-            },
-          };
+          const totalScore = formEval.scoreBreakdown.totalScore;
 
-          this.repHistory.push(lastCompletedRep);
+          if (totalScore >= this.minFormScoreToCountRep) {
+            this.repCount += 1;
 
-          const totalScores = this.repHistory.map((r) => r.totalScore);
-          this.overallFormScore = Math.round(
-            totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
-          );
+            lastCompletedRep = {
+              repNumber: this.repCount,
+              timestamp: Date.now(),
+              phase: nextPhase,
+              totalScore,
+              issues: formEval.issues,
+              feedback: formEval.issueDetails.map((i) => i.message),
+              metricsSummary: {
+                minElbowAngle: Math.round(this.currentRepMinElbowAngle),
+                bodyAlignmentDev: Math.round(this.currentRepWorstBodyDev),
+              },
+            };
+
+            this.repHistory.push(lastCompletedRep);
+
+            const totalScores = this.repHistory.map((r) => r.totalScore);
+            this.overallFormScore = Math.round(
+              totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
+            );
+          } else {
+            this.lastRejectedFeedback = `Push-up score (${totalScore}%) is below your required ${this.minFormScoreToCountRep}% threshold. Rep not counted — improve depth/plank form!`;
+          }
 
           this.currentRepMinElbowAngle = nextPhase === 'descending' ? primaryElbowAngle : 180;
           this.currentRepWorstBodyDev = nextPhase === 'descending' ? bodyAlignmentDev : 0;
@@ -245,7 +285,7 @@ export class PushupAnalyzer implements IExerciseAnalyzer {
       this.thresholds
     );
 
-    const liveFormScore: number | null = this.repCount > 0 ? this.overallFormScore : null;
+    const liveFormScore: number = this.repCount > 0 ? this.overallFormScore : liveEvaluation.scoreBreakdown.totalScore;
 
     let primaryFeedback = 'Good push-up form. Keep pushing!';
     if (this.repCount === 0 && this.phase === 'top') {

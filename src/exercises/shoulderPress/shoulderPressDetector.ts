@@ -45,6 +45,13 @@ export class ShoulderPressAnalyzer implements IExerciseAnalyzer {
   private prevRightElbowAngle: number | null = null;
 
   private overallFormScore: number = 100;
+  private minFormScoreToCountRep: number = 70;
+
+  public updateThresholds(newThresholds: Record<string, unknown>): void {
+    if (typeof newThresholds.minFormScoreToCountRep === 'number') {
+      this.minFormScoreToCountRep = newThresholds.minFormScoreToCountRep;
+    }
+  }
 
   public reset(): void {
     this.phase = 'starting position';
@@ -133,6 +140,32 @@ export class ShoulderPressAnalyzer implements IExerciseAnalyzer {
 
     const wristsAboveShoulders = ((leftWrist.y + rightWrist.y) / 2) < ((leftShoulder.y + rightShoulder.y) / 2);
 
+    // Exercise Isolation Check: Detect if user is doing low-wrist Bicep Curls instead of Shoulder Press
+    const isLowWristCurl = !wristsAboveShoulders && primaryElbowAngle < 120;
+    if (isLowWristCurl && this.phase !== 'starting position') {
+      this.phase = 'starting position';
+      this.currentRepMaxElbowAngle = 0;
+      this.currentRepMinElbowAngle = 180;
+      return {
+        exerciseId: 'shoulderPress',
+        exerciseName: 'Shoulder Press',
+        phase: 'starting position',
+        repCount: this.repCount,
+        liveFormScore: savedScore,
+        activeIssues: [{
+          id: 'BICEP_CURL_DETECTED',
+          title: 'Exercise Conflict',
+          message: 'Bicep curl detected! Press hands overhead above shoulders for Shoulder Press.',
+          severity: 'critical',
+        }],
+        primaryFeedback: 'Bicep curl detected! Press hands overhead above shoulders for Shoulder Press.',
+        bodyVisible: true,
+        primaryMetrics: this.getPrimaryMetrics(Math.round(primaryElbowAngle), Math.round(armSymmetryDiff)),
+        lastCompletedRep: undefined,
+        angles: this.getEmptyAngles(),
+      };
+    }
+
     if (this.phase !== 'starting position') {
       this.currentRepMaxElbowAngle = Math.max(this.currentRepMaxElbowAngle, primaryElbowAngle);
       this.currentRepMinElbowAngle = Math.min(this.currentRepMinElbowAngle, primaryElbowAngle);
@@ -170,8 +203,6 @@ export class ShoulderPressAnalyzer implements IExerciseAnalyzer {
         // Count rep if returned to racked position (<=125) or pressing up into new rep
         if (primaryElbowAngle <= 125 || primaryElbowAngle > this.currentRepMinElbowAngle + 20) {
           const nextPhase: MovementPhase = primaryElbowAngle <= 125 ? 'starting position' : 'pressing';
-          this.phase = nextPhase;
-          this.repCount += 1;
 
           const formEval = evaluateShoulderPressForm(
             this.currentRepMaxElbowAngle,
@@ -180,25 +211,32 @@ export class ShoulderPressAnalyzer implements IExerciseAnalyzer {
             this.thresholds
           );
 
-          lastCompletedRep = {
-            repNumber: this.repCount,
-            timestamp: Date.now(),
-            phase: nextPhase,
-            totalScore: formEval.scoreBreakdown.totalScore,
-            issues: formEval.issues,
-            feedback: formEval.issueDetails.map((i) => i.message),
-            metricsSummary: {
-              maxExtension: Math.round(this.currentRepMaxElbowAngle),
-              symmetryDiff: Math.round(this.currentRepMaxSymmetryDiff),
-            },
-          };
+          if (formEval.scoreBreakdown.totalScore >= this.minFormScoreToCountRep) {
+            this.phase = nextPhase;
+            this.repCount += 1;
 
-          this.repHistory.push(lastCompletedRep);
+            lastCompletedRep = {
+              repNumber: this.repCount,
+              timestamp: Date.now(),
+              phase: nextPhase,
+              totalScore: formEval.scoreBreakdown.totalScore,
+              issues: formEval.issues,
+              feedback: formEval.issueDetails.map((i) => i.message),
+              metricsSummary: {
+                maxExtension: Math.round(this.currentRepMaxElbowAngle),
+                symmetryDiff: Math.round(this.currentRepMaxSymmetryDiff),
+              },
+            };
 
-          const totalScores = this.repHistory.map((r) => r.totalScore);
-          this.overallFormScore = Math.round(
-            totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
-          );
+            this.repHistory.push(lastCompletedRep);
+
+            const totalScores = this.repHistory.map((r) => r.totalScore);
+            this.overallFormScore = Math.round(
+              totalScores.reduce((sum, val) => sum + val, 0) / totalScores.length
+            );
+          } else {
+            this.phase = 'starting position';
+          }
 
           this.currentRepMaxElbowAngle = nextPhase === 'pressing' ? primaryElbowAngle : 0;
           this.currentRepMinElbowAngle = nextPhase === 'pressing' ? primaryElbowAngle : 180;
@@ -217,7 +255,7 @@ export class ShoulderPressAnalyzer implements IExerciseAnalyzer {
       this.thresholds
     );
 
-    const liveFormScore: number | null = this.repCount > 0 ? this.overallFormScore : null;
+    const liveFormScore: number = this.repCount > 0 ? this.overallFormScore : liveEvaluation.scoreBreakdown.totalScore;
 
     let primaryFeedback = 'Good press! Keep both arms pressing together.';
     if (this.repCount === 0 && this.phase === 'starting position') {
